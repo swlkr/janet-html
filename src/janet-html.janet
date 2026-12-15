@@ -45,20 +45,33 @@
   (buffer/push buf (if (bytes? x) x (string x))))
 
 
+(def- parsed-tags @{})
+
+(defn- parse-tag
+  ``Split tag eg `:div.a.b` into name and classes``
+  [name]
+  (or (parsed-tags name)
+      (let [parts (string/split "." name)
+            parsed [(first parts) (drop 1 parts)]]
+        (put parsed-tags name parsed)
+        parsed)))
+
+
 (defn- element-name [name]
-  (->> (string/split "." name)
-       (first)))
+  (first (parse-tag name)))
 
 
 (defn- render-opening-tag [buf name attrs]
-  (let [dot-classes (drop 1 (string/split "." name))
+  (let [dot-classes ((parse-tag name) 1)
         string-classes (let [class (get attrs :class)]
                          (case (type class)
                            :string (string/split " " class)
                            :tuple class
                            :array class
                            []))
-        classes (string/trim (string/join [;dot-classes ;string-classes] " "))
+        classes (if (and (empty? dot-classes) (empty? string-classes))
+                  ""
+                  (string/trim (string/join [;dot-classes ;string-classes] " ")))
 
         attrs (if (empty? classes)
                 attrs
