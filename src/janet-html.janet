@@ -1,12 +1,9 @@
-(defn escape [str]
-  (let [str (string str)]
-    (->> (string/replace-all "&" "&amp;" str)
-         (string/replace-all "<" "&lt;")
-         (string/replace-all ">" "&gt;")
-         (string/replace-all "\"" "&quot;")
-         (string/replace-all "'" "&#x27;")
-         (string/replace-all "/" "&#x2F;")
-         (string/replace-all "%" "&#37;"))))
+(def escape
+  (let [escaper (peg/compile ~(% (any (+ (<- (some (if-not (set `&<>"'/%`) 1)))
+                                         (/ (<- 1) {"&" "&amp;" "<" "&lt;" ">" "&gt;" `"` "&quot;"
+                                                    "'" "&#x27;" "/" "&#x2F;" "%" "&#37;"})))))]
+    (fn escape [str]
+      ((peg/match escaper (if (bytes? str) str (string str))) 0))))
 
 
 (defn raw [val]
