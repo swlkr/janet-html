@@ -40,14 +40,9 @@
   (= name :text))
 
 
-(defn- attr-reducer
-  [acc [attr value]]
-  (string acc " " attr `="` value `"`))
-
-
-(defn- create-attrs
-  [attrs]
-  (reduce attr-reducer "" (map (fn [[x y]] [x y]) (pairs attrs))))
+(defn- push-string
+  [buf x]
+  (buffer/push buf (if (bytes? x) x (string x))))
 
 
 (defn- element-name [name]
@@ -55,7 +50,7 @@
        (first)))
 
 
-(defn- opening-tag [name attrs]
+(defn- render-opening-tag [buf name attrs]
   (let [dot-classes (drop 1 (string/split "." name))
         string-classes (let [class (get attrs :class)]
                          (case (type class)
@@ -69,12 +64,14 @@
                 attrs
                 (merge attrs {:class classes}))]
 
-    (string "<" (element-name name) (create-attrs attrs) (if (void-element? name) " />" ">"))))
-
-
-(defn- closing-tag
-  [name]
-  (string "</" (element-name name) ">"))
+    (buffer/push buf "<" (element-name name))
+    (eachp [attr value] attrs
+      (buffer/push buf " ")
+      (push-string buf attr)
+      (buffer/push buf `="`)
+      (push-string buf value)
+      (buffer/push buf `"`))
+    (buffer/push buf (if (void-element? name) " />" ">"))))
 
 
 (defn- first-child
@@ -94,23 +91,17 @@
       (nil? children)))
 
 
-(defn- create-children
-  [create children]
-
-  (defn child-reducer
-    [acc child]
-    (string acc (create child)))
-
+(defn- render-children
+  [render buf children]
   (let [child (first-child children)]
     (cond
-      (indexed? child) (reduce child-reducer "" children)
-      (keyword? child) (create children)
-      (all valid-children? children) (as-> children ?
-                                           (map |(if (indexed? $) (create $) (escape $)) ?)
-                                           (string/join ?))
-      (nil? child) ""
-      (empty? child) ""
-      :else children)))
+      (indexed? child) (each c children (render buf c))
+      (keyword? child) (render buf children)
+      (all valid-children? children) (each c children
+                                       (if (indexed? c) (render buf c) (buffer/push buf (escape c))))
+      (nil? child) buf
+      (empty? child) buf
+      :else (push-string buf children))))
 
 
 (defn- validate-element
@@ -123,41 +114,36 @@
     (error "tag children must be a string, number, array, or tuple")))
 
 
-(defn- create-element
-  [create name attrs children]
+(defn- render-element
+  [render buf name attrs children]
   (validate-element name attrs children)
   (cond
-    (void-element? name) (opening-tag name attrs)
-    (text-element? name) (first children)
-    :else (string (opening-tag name attrs)
-                  (create-children create children)
-                  (closing-tag name))))
+    (void-element? name) (render-opening-tag buf name attrs)
+    (text-element? name) (push-string buf (first children))
+    :else (do
+            (render-opening-tag buf name attrs)
+            (render-children render buf children)
+            (buffer/push buf "</" (element-name name) ">"))))
 
 
-(defn- create
-  [element]
+(defn- render
+  [buf element]
   (cond
-    (nil? element)
-    ""
-
-    (not (indexed? element))
-    (escape (string element))
-
+    (nil? element) buf
+    (not (indexed? element)) (buffer/push buf (escape element))
     # Use :<> as the element "name" to return multiple html elements without
     # having to wrap them in a useless extra html element.
-    (and (indexed? element) (= :<> (first element)))
-    (string/join (map create (drop 1 element)))
-
-    (indexed? element)
-    (if (all valid-children? element)
-      (string/join (map create element))
-      (let [[name attrs] element]
-        (if (dictionary? attrs)
-          (create-element create name attrs (filter truthy? (drop 2 element)))
-          (create-element create name {} (filter truthy? (drop 1 element))))))))
+    (= :<> (first element)) (each e (drop 1 element) (render buf e))
+    (all valid-children? element) (each e element (render buf e))
+    :else (let [[name attrs] element]
+            (if (dictionary? attrs)
+              (render-element render buf name attrs (filter truthy? (drop 2 element)))
+              (render-element render buf name {} (filter truthy? (drop 1 element)))))))
 
 
 (defn encode [& args]
-  (string/join (map create args)))
+  (let [buf @""]
+    (each arg args (render buf arg))
+    (string buf)))
 
 (def html encode)
